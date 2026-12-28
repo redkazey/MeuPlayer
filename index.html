@@ -169,6 +169,10 @@
     .actions { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid #2c2c2c; padding-top: 10px; }
     .btn-icon { width: 100%; height: 46px; display: grid; place-items: center; }
     .btn-icon.danger { color: #ff7b6b; }
+    #clock { position: fixed; top: 8px; right: 8px; z-index: 2147483647; pointer-events: none; padding: 4px 10px; border-radius: 8px; background: rgba(0,0,0,.6); color: #fff; text-align: right; white-space: pre-line; font-size: .85rem; line-height: 1.25; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px #000; }
+    body.has-clock { padding-top: 56px; }
+    .player-box:fullscreen { border: 0; border-radius: 0; margin: 0; }
+    .player-box:fullscreen #artplayer-wrap, .player-box:fullscreen video, .player-box:fullscreen iframe { width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; }
   </style>
 </head>
 <body>
@@ -178,6 +182,12 @@
       <button class="btn" id="toggleHistory"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Histórico (<span id="hCount">0</span>)</button>
     </header>
 
+    <div class="options-bar">
+      <select id="prefixSelect" aria-label="Encurtador"></select>
+      <button class="btn" id="addPrefixBtn">+ Encurtador</button>
+      <button class="btn" id="autoFullBtn"></button>
+      <button class="btn" id="clockBtn"></button>
+    </div>
     <div class="input-row">
       <input type="text" id="urlInput" placeholder="Cole link do Drive, Google Fotos (vídeo/álbum), encurtador, URL ou código <iframe>...">
       <button class="btn btn-primary" id="loadBtn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>Carregar</button>
@@ -219,6 +229,7 @@
   </div>
 
   <div class="toast" id="toast"></div>
+  <div id="clock" aria-hidden="true"></div>
 
   <script>
     const WORKER_URL = 'https://resolver-links.redkazey.workers.dev';
@@ -314,7 +325,7 @@
             '<button class="btn-icon danger" title="Excluir" data-act="del" aria-label="Excluir"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button>' +
           '</div>';
 
-        div.querySelector('[data-act="play"]').onclick = function() { loadVideo(item.originalUrl, item.title); };
+        div.querySelector('[data-act="play"]').onclick = function() { goFull(); loadVideo(item.originalUrl, item.title); };
         div.querySelector('[data-act="copy"]').onclick = function() { copyText(item.originalUrl); };
         div.querySelector('[data-act="share"]').onclick = function() { shareItem(item); };
         div.querySelector('[data-act="save"]').onclick = function() { saveItem(item); };
@@ -475,6 +486,7 @@
           playbackRate: true,
           aspectRatio: true,
           fullscreen: true,
+          hotkey: false,
           fullscreenWeb: true,
           type: format === 'native' ? 'auto' : format,
           customType: {
@@ -555,7 +567,7 @@
         playResolvedItem(first, input, forcedTitle);
         if (data.warning) setStatus('⚠️ ' + data.warning);
       } catch (err) {
-        setStatus('❌ Erro: ' + err.message);
+        exitFull(); setStatus('❌ Erro: ' + err.message);
       }
     }
 
@@ -568,7 +580,7 @@
       setStatus('⏳ Carregando: ' + title);
       const video = currentPlayerMode === 'native' ? nativePlayer : art.video;
       video.onplaying = function() { setStatus('✅ Reproduzindo: ' + title); };
-      video.onerror = function() { setStatus('❌ Não foi possível reproduzir (link privado, expirado, bloqueado ou formato sem suporte).'); };
+      video.onerror = function() { exitFull(); setStatus('❌ Não foi possível reproduzir (link privado, expirado, bloqueado ou formato sem suporte).'); };
     }
 
     function youtubeId(url) {
@@ -630,7 +642,11 @@
       renderHistory();
     }
 
-    loadBtn.onclick = function() { loadVideo(urlInput.value); };
+    loadBtn.onclick = function() {
+      const url = fullUrl();
+      if (url) goFull();
+      loadVideo(url);
+    };
     urlInput.addEventListener('keydown', function(e) { if (e.key === 'Enter') loadBtn.click(); });
 
     document.querySelectorAll('[data-player]').forEach(function(btn) {
@@ -638,7 +654,7 @@
         setPlayerMode(btn.dataset.player);
         if (currentAlbumItems.length > 0) {
           const idx = albumSelect.value ? Number(albumSelect.value) : 0;
-          playResolvedItem(currentAlbumItems[idx] || currentAlbumItems[0], urlInput.value || history[0]?.originalUrl || '');
+          playResolvedItem(currentAlbumItems[idx] || currentAlbumItems[0], history[0]?.originalUrl || fullUrl());
         }
       };
     });
@@ -663,7 +679,7 @@
         document.querySelectorAll('button, input, select, [tabindex="0"]')
       ).filter(function(el) { return el.offsetParent !== null; });
       const idx = focusables.indexOf(document.activeElement);
-      if (idx === -1) return;
+      if (idx === -1) { if (focusables[0]) focusables[0].focus(); e.preventDefault(); return; }
       if (document.activeElement === urlInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
       let next = idx;
       if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (idx + 1) % focusables.length;
@@ -672,8 +688,116 @@
       e.preventDefault();
     });
 
+    // ===== Preferências =====
+    function getPref(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
+    function setPref(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+    // ===== Encurtadores =====
+    const BASE_PREFIXES = ['navi.ly/', 'bit.ly/', 'tinyurl.com/', 'is.gd/', 'cutt.ly/', 't.ly/', 'rebrand.ly/', 'tiny.cc/', 'photos.app.goo.gl/', 'youtu.be/'];
+    const prefixSelect = document.getElementById('prefixSelect');
+    let extras = [];
+    try { extras = JSON.parse(getPref('player_prefixes', '[]')); } catch (e) {}
+    function fillPrefixes(selected) {
+      prefixSelect.innerHTML = '';
+      BASE_PREFIXES.concat(extras).forEach(function(p) { prefixSelect.add(new Option(p, p)); });
+      prefixSelect.value = selected;
+      if (prefixSelect.selectedIndex < 0) prefixSelect.selectedIndex = 0;
+    }
+    fillPrefixes(getPref('player_prefix', 'navi.ly/'));
+    prefixSelect.onchange = function() { setPref('player_prefix', prefixSelect.value); };
+    document.getElementById('addPrefixBtn').onclick = function() {
+      const typed = (urlInput.value || '').trim().replace(/^https?:\/\//i, '');
+      const host = typed.split('/')[0].toLowerCase();
+      if (!/^[\w-]+(\.[\w-]+)+$/.test(host)) { showToast('Digite o domínio no campo (ex.: exemplo.ly) e toque de novo'); return; }
+      const p = host + '/';
+      if (BASE_PREFIXES.indexOf(p) < 0 && extras.indexOf(p) < 0) extras.push(p);
+      setPref('player_prefixes', JSON.stringify(extras));
+      setPref('player_prefix', p);
+      fillPrefixes(p);
+      urlInput.value = '';
+      showToast('Encurtador salvo: ' + p);
+    };
+    // Só o final (ex.: hp01) ganha o prefixo; link completo fica como está
+    function fullUrl() {
+      const v = urlInput.value.trim();
+      if (!v || v.indexOf('<') === 0 || /^https?:\/\//i.test(v)) return v;
+      if (/^[\w-]+$/.test(v)) return 'https://' + prefixSelect.value + v;
+      return 'https://' + v.replace(/^\/+/, '');
+    }
+    urlInput.placeholder = 'Só o final (ex.: hp01) ou o link completo';
+    urlInput.addEventListener('focus', function() { urlInput.select(); });
+
+    // ===== Tela cheia e rotação =====
+    const playerBox = document.querySelector('.player-box');
+    let autoFull = getPref('player_autofull', '1') === '1';
+    const autoFullBtn = document.getElementById('autoFullBtn');
+    function labelFull() { autoFullBtn.textContent = 'Tela cheia automática: ' + (autoFull ? 'sim' : 'não'); }
+    autoFullBtn.onclick = function() { autoFull = !autoFull; setPref('player_autofull', autoFull ? '1' : '0'); labelFull(); };
+    function lockLandscape() {
+      try { screen.orientation.lock('landscape').catch(function() {}); } catch (e) {}
+    }
+    // Precisa ser chamada direto no toque/clique, antes de esperar o Worker
+    function goFull() {
+      if (!autoFull || document.fullscreenElement || !playerBox.requestFullscreen) return;
+      playerBox.requestFullscreen().catch(function() {});
+    }
+    function exitFull() { if (document.fullscreenElement) document.exitFullscreen().catch(function() {}); }
+
+    // ===== Relógio =====
+    const clockEl = document.getElementById('clock');
+    let clockOn = getPref('player_clock', '1') === '1';
+    const clockBtn = document.getElementById('clockBtn');
+    function tick() {
+      const d = new Date();
+      clockEl.textContent = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) + '\n' + d.toLocaleDateString('pt-BR');
+    }
+    function showClock() {
+      clockEl.style.display = clockOn ? 'block' : 'none';
+      document.body.classList.toggle('has-clock', clockOn);
+      clockBtn.textContent = 'Relógio: ' + (clockOn ? 'sim' : 'não');
+    }
+    clockBtn.onclick = function() { clockOn = !clockOn; setPref('player_clock', clockOn ? '1' : '0'); showClock(); };
+    setInterval(tick, 1000);
+    document.addEventListener('fullscreenchange', function() {
+      const el = document.fullscreenElement;
+      (el && !/^(VIDEO|IFRAME)$/.test(el.tagName) ? el : document.body).appendChild(clockEl);
+      if (el) lockLandscape();
+    });
+
+    // ===== Controle remoto =====
+    window.addEventListener('keydown', function(e) {
+      const v = art ? art.video : nativePlayer;
+      if (!v || !v.currentSrc) return;
+      const full = !!document.fullscreenElement;
+      const toggle = function() { if (v.paused) v.play().catch(function() {}); else v.pause(); };
+      const seek = function(s) { v.currentTime = Math.max(0, v.currentTime + s); showToast((s > 0 ? '+' : '') + s + ' s'); };
+      const actions = {
+        MediaPlayPause: toggle,
+        MediaPlay: function() { v.play().catch(function() {}); },
+        MediaPause: function() { v.pause(); },
+        MediaStop: function() { v.pause(); exitFull(); },
+        MediaFastForward: function() { seek(30); },
+        MediaRewind: function() { seek(-30); }
+      };
+      if (full) {
+        actions.Enter = actions[' '] = toggle;
+        actions.ArrowRight = function() { seek(10); };
+        actions.ArrowLeft = function() { seek(-10); };
+        actions.ArrowUp = function() { v.volume = Math.min(1, v.volume + 0.1); };
+        actions.ArrowDown = function() { v.volume = Math.max(0, v.volume - 0.1); };
+      }
+      if (!actions[e.key]) return;
+      e.preventDefault();
+      e.stopPropagation();
+      actions[e.key]();
+    }, true);
+
+    labelFull();
+    tick();
+    showClock();
     renderHistory();
     setPlayerMode('universal');
   </script>
 </body>
 </html>
+
