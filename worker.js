@@ -225,6 +225,10 @@ function extractVideosFromHtml(html, finalUrl) {
     results.push({ url, title: title || '', contentType: contentType || '' });
   };
 
+  // 0. Google Fotos: og:video vem como .../pw/XXX=w600-h315-k-no-m18; pede o MP4 (m18)
+  const og = decoded.match(/<meta[^>]+property=["']og:video(?::secure_url)?["'][^>]+content=["'](https:\/\/lh3\.googleusercontent\.com\/[^"'=]+)=[^"']*m(?:18|22|37)["']/i);
+  if (og) pushUrl(og[1] + '=m18', '', 'video/mp4');
+
   // 1. video-downloads.googleusercontent.com (prioridade máxima — vídeo real do Google Fotos)
   const vdRegex = /https:\/\/video-downloads\.googleusercontent\.com\/[^\s"'<>\\]+/gi;
   let m;
