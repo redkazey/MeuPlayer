@@ -9,7 +9,6 @@
   <script src="https://cdn.jsdelivr.net/npm/mpegts.js@1/dist/mpegts.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/dashjs@4/dist/dash.all.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/jassub@2/dist/jassub.min.js"></script>
 
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -161,7 +160,7 @@
     </header>
 
     <div class="input-row">
-      <input type="text" id="urlInput" placeholder="Cole link do Drive, Google Fotos (vídeo/álbum), encurtador ou URL direta...">
+      <input type="text" id="urlInput" placeholder="Cole link do Drive, Google Fotos (vídeo/álbum), encurtador, URL ou código <iframe>...">
       <button class="btn btn-primary" id="loadBtn">▶ Carregar</button>
     </div>
 
@@ -211,7 +210,6 @@
     let hlsInstance = null;
     let mpegtsPlayer = null;
     let dashPlayer = null;
-    let jassubInstance = null;
     let currentObjectUrl = null;
     let currentAlbumItems = [];
 
@@ -249,7 +247,6 @@
       if (hlsInstance) { try { hlsInstance.destroy(); } catch (e) {} hlsInstance = null; }
       if (mpegtsPlayer) { try { mpegtsPlayer.destroy(); } catch (e) {} mpegtsPlayer = null; }
       if (dashPlayer) { try { dashPlayer.reset(); } catch (e) {} dashPlayer = null; }
-      if (jassubInstance) { try { jassubInstance.destroy(); } catch (e) {} jassubInstance = null; }
       if (art) { try { art.destroy(true); } catch (e) {} art = null; }
       if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
 
@@ -380,34 +377,30 @@
       }
     }
 
-    function attachSubtitleUrl(subUrl, title) {
-      if (!subUrl) return;
-      if (window.JASSUB && art && art.video) {
-        if (jassubInstance) jassubInstance.destroy();
-        jassubInstance = new JASSUB({
-          video: art.video,
-          subUrl: subUrl,
-          canvas: document.createElement('canvas'),
-          workerUrl: 'https://cdn.jsdelivr.net/npm/jassub@2/dist/jassub-worker.js',
-          wasmUrl: 'https://cdn.jsdelivr.net/npm/jassub@2/dist/jassub-worker.wasm',
-          modernWasmUrl: 'https://cdn.jsdelivr.net/npm/jassub@2/dist/jassub-worker-modern.wasm',
-        });
-        showToast('💬 Legenda carregada: ' + (title || 'externa'));
-      } else if (nativePlayer) {
+    function attachSubtitleUrl(subUrl, name) {
+      let type = (name.split('.').pop() || '').toLowerCase();
+      if (type === 'ssa') type = 'ass';
+      if (currentPlayerMode === 'universal' && art) {
+        art.subtitle.switch(subUrl, { type: type });
+        art.subtitle.show = true;
+      } else if (type === 'vtt') {
         const track = document.createElement('track');
         track.kind = 'subtitles';
-        track.label = title || 'Legenda externa';
-        track.srclang = 'pt';
+        track.label = name;
         track.src = subUrl;
         track.default = true;
         nativePlayer.appendChild(track);
-        showToast('💬 Legenda adicionada ao player nativo');
+      } else {
+        showToast('No player nativo, use .vtt ou o Player Universal');
+        return;
       }
+      showToast('💬 Legenda carregada: ' + name);
     }
 
     async function resolveLink(rawUrl) {
       const res = await fetch(WORKER_URL + '/?url=' + encodeURIComponent(rawUrl));
       const data = await res.json();
+      if (data.embedUrl) return data;
       if (!res.ok || data.error) throw new Error(data.error || 'Falha ao resolver link');
       return data;
     }
@@ -505,9 +498,16 @@
 
       setStatus('Resolvendo redirecionamentos e preparando stream...');
       destroyPlayers();
+      currentAlbumItems = [];
+      albumSelect.style.display = 'none';
 
       try {
+        const direct = embedFor(input);
+        if (direct) { playEmbed(direct, input, forcedTitle); return; }
         const data = await resolveLink(input);
+        const page = data.embedUrl || data.resolvedUrl;
+        const embed = embedFor(page) || data.embedUrl;
+        if (embed) { playEmbed(embed, input, forcedTitle); return; }
         const items = data.items && data.items.length ? data.items : [{ title: data.resolvedUrl, url: data.resolvedUrl, format: data.format || 'native' }];
         currentAlbumItems = items;
 
@@ -545,18 +545,70 @@
       mountStream(playUrl, item.format || 'native');
 
       const title = forcedTitle || item.title || 'Vídeo';
+      addHistory(title, originalInput || item.url, item.url);
+      setStatus('⏳ Carregando: ' + title);
+      const video = currentPlayerMode === 'native' ? nativePlayer : art.video;
+      video.onplaying = function() { setStatus('✅ Reproduzindo: ' + title); };
+      video.onerror = function() { setStatus('❌ Não foi possível reproduzir (link privado, expirado, bloqueado ou formato sem suporte).'); };
+    }
+
+    function youtubeId(url) {
+      const m = String(url || '').match(/^(?:https?:\/\/)?(?:[\w-]+\.)?(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})/i);
+      return m ? m[1] : '';
+    }
+
+    // Devolve o endereço a incorporar, ou '' se o link deve passar pelo Worker
+    function embedFor(text) {
+      const code = String(text || '').match(/<iframe[^>]*\ssrc\s*=\s*["']([^"']+)["']/i);
+      let url = code ? code[1].replace(/&amp;/g, '&') : String(text || '').trim();
+      if (url.startsWith('//')) url = 'https:' + url;
+      const yt = youtubeId(url);
+      if (yt) return 'https://www.youtube-nocookie.com/embed/' + yt + '?autoplay=1';
+      let u;
+      try { u = new URL(url); } catch (e) { return ''; }
+      const host = u.hostname.replace(/^www\./, '');
+      const vimeo = host === 'vimeo.com' && u.pathname.match(/^\/(\d+)\/?$/);
+      if (vimeo) return 'https://player.vimeo.com/video/' + vimeo[1];
+      const daily = (host === 'dailymotion.com' && u.pathname.match(/^\/video\/([a-z0-9]+)/i)) ||
+        (host === 'dai.ly' && u.pathname.match(/^\/([a-z0-9]+)/i));
+      if (daily) return 'https://www.dailymotion.com/embed/video/' + daily[1];
+      if (/\.(m3u8|mpd|mp4|m4v|mkv|webm|ts|flv|mov)$/i.test(u.pathname)) return code ? u.href : '';
+      return code || /\/(embed|e)\//i.test(u.pathname) ? u.href : '';
+    }
+
+    function playEmbed(src, originalInput, forcedTitle) {
+      const u = new URL(src, location.href);
+      if (u.protocol !== 'https:' || u.origin === location.origin) {
+        setStatus('❌ Só é possível incorporar páginas https de outros sites.');
+        return;
+      }
+      destroyPlayers();
+      setPlayerMode('universal');
+      const frame = document.createElement('iframe');
+      frame.src = u.href;
+      // sandbox sem allow-popups: bloqueia janelas novas e redirecionamento da sua página
+      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
+      frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
+      frame.allowFullscreen = true;
+      frame.referrerPolicy = 'strict-origin-when-cross-origin';
+      frame.style.cssText = 'width:100%;height:100%;border:0';
+      artWrap.appendChild(frame);
+      addHistory(forcedTitle || u.hostname, originalInput, u.href);
+      setStatus('▶ Player incorporado de ' + u.hostname + '. Se ficar em branco, o site não permite incorporação.');
+    }
+
+    function addHistory(title, originalUrl, resolvedUrl) {
       const entry = {
         id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
         title: title,
-        originalUrl: originalInput || item.url,
-        resolvedUrl: item.url,
+        originalUrl: originalUrl,
+        resolvedUrl: resolvedUrl,
         date: Date.now()
       };
       history = history.filter(function(h) { return h.originalUrl !== entry.originalUrl; });
       history.unshift(entry);
       saveHistory();
       renderHistory();
-      setStatus('✅ Reproduzindo: ' + title);
     }
 
     loadBtn.onclick = function() { loadVideo(urlInput.value); };
@@ -593,6 +645,7 @@
       ).filter(function(el) { return el.offsetParent !== null; });
       const idx = focusables.indexOf(document.activeElement);
       if (idx === -1) return;
+      if (document.activeElement === urlInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
       let next = idx;
       if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (idx + 1) % focusables.length;
       if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = (idx - 1 + focusables.length) % focusables.length;
