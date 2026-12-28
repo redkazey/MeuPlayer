@@ -150,36 +150,55 @@
       .history-item { flex-direction: column; align-items: stretch; }
       .actions { justify-content: flex-end; }
     }
+    /* Ajustes de layout */
+    body { padding: 16px; }
+    .ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    h1, .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+    h1 .ic { width: 28px; height: 28px; }
+    .btn, select, input[type="text"] { min-height: 46px; border-radius: 10px; }
+    .input-row { flex-wrap: nowrap; }
+    input[type="text"] { min-width: 0; flex-basis: 0; }
+    .player-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: #1a1a1a; border-radius: 12px; }
+    .player-bar .btn { flex-direction: column; gap: 2px; }
+    .player-bar .btn:not(.active) { background: transparent; }
+    .player-bar small { font-weight: 400; font-size: .72rem; opacity: .75; }
+    .player-box { border: 1px solid #2c2c2c; border-radius: 12px; }
+    .history-header h2 { font-size: 1.1rem; }
+    .history-item { flex-direction: column; align-items: stretch; border-radius: 12px; }
+    .history-info { flex: none; }
+    .actions { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid #2c2c2c; padding-top: 10px; }
+    .btn-icon { width: 100%; height: 46px; display: grid; place-items: center; }
+    .btn-icon.danger { color: #ff7b6b; }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
-      <h1>🎬 Player Universal (TV & Mobile)</h1>
-      <button class="btn" id="toggleHistory">📋 Histórico (<span id="hCount">0</span>)</button>
+      <h1><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>Player Universal</h1>
+      <button class="btn" id="toggleHistory"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Histórico (<span id="hCount">0</span>)</button>
     </header>
 
     <div class="input-row">
       <input type="text" id="urlInput" placeholder="Cole link do Drive, Google Fotos (vídeo/álbum), encurtador, URL ou código <iframe>...">
-      <button class="btn btn-primary" id="loadBtn">▶ Carregar</button>
+      <button class="btn btn-primary" id="loadBtn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg>Carregar</button>
     </div>
 
     <div class="player-bar">
-      <button class="btn active" data-player="universal">Player Universal (MP4/MKV/TS/M2TS/FLV/HLS/DASH + Legendas)</button>
-      <button class="btn" data-player="native">Player Nativo WebView / TV (Dual Áudio)</button>
+      <button class="btn active" data-player="universal">Player Universal<small>MP4, MKV, TS, HLS, DASH e legendas</small></button>
+      <button class="btn" data-player="native">Player Nativo<small>WebView e TV, dual áudio</small></button>
     </div>
 
     <div class="options-bar">
-      <button class="btn" id="subFileBtn">📁 Legenda externa (.srt/.vtt/.ass/.ssa)</button>
+      <button class="btn" id="subFileBtn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 10a2.5 2.5 0 1 0 0 4m7-4a2.5 2.5 0 1 0 0 4"/></svg>Legenda externa</button>
       <input type="file" id="subFileInput" accept=".srt,.vtt,.ass,.ssa" hidden>
       <select id="albumSelect" style="display:none;">
-        <option value="">🎞 Selecione um vídeo do álbum</option>
+        <option value="">Selecione um vídeo do álbum</option>
       </select>
       <select id="audioSelect" style="display:none;">
-        <option value="">🎵 Áudio padrão</option>
+        <option value="">Áudio padrão</option>
       </select>
       <select id="subSelect" style="display:none;">
-        <option value="">💬 Sem legendas</option>
+        <option value="">Sem legendas</option>
       </select>
     </div>
 
@@ -192,8 +211,8 @@
 
     <section class="history-section" id="historySection" hidden>
       <div class="history-header">
-        <h2>📜 Histórico de Exibição</h2>
-        <button class="btn btn-danger" id="clearHistoryBtn">Limpar tudo</button>
+        <h2>Histórico de exibição</h2>
+        <button class="btn btn-danger" id="clearHistoryBtn"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>Limpar tudo</button>
       </div>
       <div class="history-list" id="historyList"></div>
     </section>
@@ -288,11 +307,11 @@
             '<div class="history-date">' + new Date(item.date).toLocaleString('pt-BR') + '</div>' +
           '</div>' +
           '<div class="actions">' +
-            '<button class="btn-icon" title="Reproduzir" data-act="play">▶</button>' +
-            '<button class="btn-icon" title="Copiar link" data-act="copy">📋</button>' +
-            '<button class="btn-icon" title="Compartilhar" data-act="share">📤</button>' +
-            '<button class="btn-icon" title="Salvar" data-act="save">💾</button>' +
-            '<button class="btn-icon danger" title="Excluir" data-act="del">🗑</button>' +
+            '<button class="btn-icon" title="Reproduzir" data-act="play" aria-label="Reproduzir"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z"/></svg></button>' +
+            '<button class="btn-icon" title="Copiar link" data-act="copy" aria-label="Copiar link"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg></button>' +
+            '<button class="btn-icon" title="Compartilhar" data-act="share" aria-label="Compartilhar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4M8.6 13.5l6.8 4"/></svg></button>' +
+            '<button class="btn-icon" title="Salvar" data-act="save" aria-label="Salvar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg></button>' +
+            '<button class="btn-icon danger" title="Excluir" data-act="del" aria-label="Excluir"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg></button>' +
           '</div>';
 
         div.querySelector('[data-act="play"]').onclick = function() { loadVideo(item.originalUrl, item.title); };
@@ -339,14 +358,14 @@
     }
 
     function populateTracks(videoEl) {
-      audioSelect.innerHTML = '<option value="">🎵 Áudio padrão</option>';
+      audioSelect.innerHTML = '<option value="">Áudio padrão</option>';
       audioSelect.style.display = 'none';
       if (videoEl && videoEl.audioTracks && videoEl.audioTracks.length > 1) {
         for (let i = 0; i < videoEl.audioTracks.length; i++) {
           const tr = videoEl.audioTracks[i];
           const opt = document.createElement('option');
           opt.value = i;
-          opt.textContent = '🎵 ' + (tr.label || tr.language || ('Áudio ' + (i + 1)));
+          opt.textContent = '' + (tr.label || tr.language || ('Áudio ' + (i + 1)));
           audioSelect.appendChild(opt);
         }
         audioSelect.style.display = 'inline-block';
@@ -354,19 +373,19 @@
           const idx = Number(audioSelect.value);
           if (!isNaN(idx) && videoEl.audioTracks[idx]) {
             for (let j = 0; j < videoEl.audioTracks.length; j++) videoEl.audioTracks[j].enabled = (j === idx);
-            showToast('🎵 Áudio alterado');
+            showToast('Áudio alterado');
           }
         };
       }
 
-      subSelect.innerHTML = '<option value="">💬 Sem legendas</option>';
+      subSelect.innerHTML = '<option value="">Sem legendas</option>';
       subSelect.style.display = 'none';
       if (videoEl && videoEl.textTracks && videoEl.textTracks.length > 0) {
         for (let i = 0; i < videoEl.textTracks.length; i++) {
           const tt = videoEl.textTracks[i];
           const opt = document.createElement('option');
           opt.value = i;
-          opt.textContent = '💬 ' + (tt.label || tt.language || ('Legenda ' + (i + 1)));
+          opt.textContent = '' + (tt.label || tt.language || ('Legenda ' + (i + 1)));
           subSelect.appendChild(opt);
         }
         subSelect.style.display = 'inline-block';
@@ -394,7 +413,7 @@
         showToast('No player nativo, use .vtt ou o Player Universal');
         return;
       }
-      showToast('💬 Legenda carregada: ' + name);
+      showToast('Legenda carregada: ' + name);
     }
 
     async function resolveLink(rawUrl) {
@@ -513,7 +532,7 @@
 
         // Preenche seletor de álbum se houver mais de 1 vídeo
         if (items.length > 1) {
-          albumSelect.innerHTML = '<option value="">🎞 Escolha um vídeo do álbum (' + items.length + ')</option>';
+          albumSelect.innerHTML = '<option value="">Escolha um vídeo do álbum (' + items.length + ')</option>';
           items.forEach(function(it, idx) {
             const opt = document.createElement('option');
             opt.value = idx;
@@ -527,7 +546,7 @@
               playResolvedItem(items[idx], input);
             }
           };
-          setStatus('🎞 Álbum detectado com ' + items.length + ' vídeo(s). Reproduzindo o primeiro; use o seletor para trocar.');
+          setStatus('Álbum detectado com ' + items.length + ' vídeo(s). Reproduzindo o primeiro; use o seletor para trocar.');
         } else {
           albumSelect.style.display = 'none';
         }
