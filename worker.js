@@ -24,6 +24,12 @@ export default {
     try {
       // ================= MODO PROXY (stream de vídeo com Range/seek) =================
       if (isProxy) {
+        // Só hosts de mídia do Google: evita que terceiros usem o Worker como proxy aberto
+        const t = new URL(targetUrl);
+        const ok = t.protocol === 'https:' && (t.hostname === 'drive.google.com' ||
+          t.hostname === 'drive.usercontent.google.com' || t.hostname.endsWith('.googleusercontent.com'));
+        if (!ok) return errorResponse('Destino não permitido no proxy', 403, corsHeaders);
+
         const range = request.headers.get('Range');
         const headers = {
           'User-Agent':
@@ -54,6 +60,21 @@ export default {
       }
 
       // ================= MODO RESOLVER =================
+      return await resolve(targetUrl, corsHeaders, 0);
+    } catch (error) {
+      return errorResponse(error.message, 500, corsHeaders);
+    }
+  },
+};
+
+function errorResponse(msg, status, corsHeaders) {
+  return new Response(JSON.stringify({ error: msg }), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+async function resolve(targetUrl, corsHeaders, depth) {
       const response = await fetch(targetUrl, {
         method: 'GET',
         redirect: 'follow',
@@ -79,6 +100,14 @@ export default {
           isAlbum: false,
           items: [{ title: getTitleFromUrl(finalUrl), url: finalUrl, format: detectFormat(finalUrl, contentType) }],
         }, corsHeaders);
+      }
+
+      if (finalUrl.includes('accounts.google.com')) {
+        return errorResponse('Arquivo privado. Compartilhe como "Qualquer pessoa com o link".', 403, corsHeaders);
+      }
+      // YouTube: o player usa o incorporador oficial
+      if (/^https?:\/\/([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(finalUrl)) {
+        return jsonResponse({ resolvedUrl: finalUrl, items: [] }, corsHeaders);
       }
 
       // Se for Google Drive
@@ -110,15 +139,8 @@ export default {
       const metaRedirect = extractMetaOrJsRedirect(html);
 
       // Se for redirecionamento JS/meta de encurtador
-      if (videos.length === 0 && metaRedirect) {
-        return jsonResponse({
-          resolvedUrl: metaRedirect,
-          originalUrl: finalUrl,
-          contentType: '',
-          format: detectFormat(metaRedirect, ''),
-          isAlbum: false,
-          items: [{ title: getTitleFromUrl(metaRedirect), url: metaRedirect, format: detectFormat(metaRedirect, '') }],
-        }, corsHeaders);
+      if (videos.length === 0 && metaRedirect && depth < 5) {
+        return resolve(metaRedirect, corsHeaders, depth + 1);
       }
 
       if (videos.length > 0) {
@@ -157,6 +179,12 @@ export default {
         }, corsHeaders);
       }
 
+      if (contentType.includes('text/html')) {
+        return new Response(JSON.stringify({ error: 'Nenhum vídeo encontrado nesta página.', embedUrl: finalUrl }), {
+          status: 422,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
       return jsonResponse({
         resolvedUrl: finalUrl,
         originalUrl: finalUrl,
@@ -165,14 +193,7 @@ export default {
         isAlbum: false,
         items: [{ title: getTitleFromUrl(finalUrl), url: finalUrl, format: detectFormat(finalUrl, contentType) }],
       }, corsHeaders);
-    } catch (error) {
-      return new Response(JSON.stringify({ error: error.message }), {
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
-    }
-  },
-};
+}
 
 function jsonResponse(obj, corsHeaders) {
   return new Response(JSON.stringify(obj), {
@@ -218,7 +239,7 @@ function extractVideosFromHtml(html, finalUrl) {
   }
 
   // 3. Links diretos de vídeo com extensões conhecidas em qualquer lugar do HTML
-  const extRegex = /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mpd|ts|m2ts|mts|flv|mp4|m4v|mkv|webm|mov|avi|wmv|mpg|mpeg|vob|ogv|3gp)(?:\?[^\s"'<>\\]*)?/gi;
+  const extRegex = /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mpd|ts|m2ts|mts|flv|mp4|m4v|mkv|webm|mov|avi|wmv|mpg|mpeg|vob|ogv|3gp)(?![a-z0-9])(?:\?[^\s"'<>\\]*)?/gi;
   while ((m = extRegex.exec(decoded)) !== null) {
     pushUrl(m[0], '', guessMime(m[0]));
   }
@@ -233,7 +254,8 @@ function extractVideosFromHtml(html, finalUrl) {
 function extractMetaOrJsRedirect(html) {
   if (!html) return '';
   const decoded = decodeEscapedUrl(html);
-  const meta = decoded.match(/url=([^"'>\s]+)/i);
+  const tag = decoded.match(/<meta[^>]*http-equiv=["']?refresh[^>]*>/i);
+  const meta = tag && tag[0].match(/url=([^"'>\s]+)/i);
   if (meta && meta[1].startsWith('http')) return meta[1];
   const js = decoded.match(/location\.(?:href|replace)\s*\(?\s*["']([^"']+)["']/i);
   if (js && js[1].startsWith('http')) return js[1];
