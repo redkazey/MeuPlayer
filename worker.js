@@ -22,84 +22,149 @@ export default {
     }
 
     try {
-      // MODO PROXY: transmite o vídeo com suporte a Range
+      // ================= MODO PROXY (stream de vídeo com Range/seek) =================
       if (isProxy) {
         const range = request.headers.get('Range');
-        const headers = { 'User-Agent': 'Mozilla/5.0' };
+        const headers = {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Referer': 'https://photos.google.com/',
+          'Origin': 'https://photos.google.com',
+        };
         if (range) headers['Range'] = range;
 
-        const upstream = await fetch(targetUrl, { headers, redirect: 'follow' });
+        const upstream = await fetch(targetUrl, {
+          method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+          headers,
+          redirect: 'follow',
+        });
+
         const newHeaders = new Headers(upstream.headers);
         newHeaders.set('Access-Control-Allow-Origin', '*');
-        newHeaders.set('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
+        newHeaders.set(
+          'Access-Control-Expose-Headers',
+          'Content-Range, Accept-Ranges, Content-Length, Content-Type'
+        );
 
-        return new Response(upstream.body, {
+        return new Response(request.method === 'HEAD' ? null : upstream.body, {
           status: upstream.status,
+          statusText: upstream.statusText,
           headers: newHeaders,
         });
       }
 
-      // MODO RESOLVER: segue redirecionamentos e extrai o link real do vídeo
+      // ================= MODO RESOLVER =================
       const response = await fetch(targetUrl, {
+        method: 'GET',
         redirect: 'follow',
-        headers: { 'User-Agent': 'Mozilla/5.0' },
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8',
+        },
       });
 
       const finalUrl = response.url || targetUrl;
-      let resolvedUrl = finalUrl;
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
 
-      // Se a página final for HTML (Google Fotos, encurtadores com meta refresh etc.)
-      const contentType = response.headers.get('content-type') || '';
-      if (contentType.includes('text/html')) {
-        const html = await response.text();
-
-        // 1. Tenta achar URL de vídeo direta do Google Fotos (termina em =dv)
-        const dvMatch = html.match(/https:\/\/lh3\.googleusercontent\.com\/[^\s"'<>]+=dv/);
-        if (dvMatch) {
-          resolvedUrl = dvMatch[0];
-        } else {
-          // 2. Tenta achar URL base do Google Fotos e adicionar =dv
-          const baseMatch = html.match(/https:\/\/lh3\.googleusercontent\.com\/[^\s"'<>]+/);
-          if (baseMatch && !baseMatch[0].includes('=w') && !baseMatch[0].includes('=s')) {
-            resolvedUrl = baseMatch[0] + '=dv';
-          } else {
-            // 3. Tenta achar URL de video-downloads
-            const vdMatch = html.match(/https:\/\/video-downloads\.googleusercontent\.com\/[^\s"'<>]+/);
-            if (vdMatch) {
-              resolvedUrl = vdMatch[0];
-            } else {
-              // 4. Fallback: meta refresh ou location.href
-              const metaMatch = html.match(/url=([^"'>\s]+)/i);
-              const jsMatch = html.match(/location\.(?:href|replace)\s*\(?\s*["']([^"']+)["']/i);
-              if (metaMatch && metaMatch[1].startsWith('http')) {
-                resolvedUrl = metaMatch[1];
-              } else if (jsMatch && jsMatch[1].startsWith('http')) {
-                resolvedUrl = jsMatch[1];
-              }
-            }
-          }
-        }
-      } else {
-        // Se não for HTML, já pode ser o vídeo direto
-        resolvedUrl = finalUrl;
+      // Se já for mídia direta (não HTML), devolve sem consumir o corpo
+      if (contentType.startsWith('video/') || contentType.includes('mpegurl') || contentType.includes('dash+xml') || contentType.includes('octet-stream')) {
+        if (response.body) response.body.cancel().catch(() => {});
+        return jsonResponse({
+          resolvedUrl: finalUrl,
+          originalUrl: finalUrl,
+          contentType,
+          format: detectFormat(finalUrl, contentType),
+          isAlbum: false,
+          items: [{ title: getTitleFromUrl(finalUrl), url: finalUrl, format: detectFormat(finalUrl, contentType) }],
+        }, corsHeaders);
       }
 
-      // Ajuste para Google Drive (mantém o comportamento anterior)
+      // Se for Google Drive
       if (finalUrl.includes('drive.google.com')) {
         const idMatch = finalUrl.match(/[-\w]{25,}/);
         if (idMatch) {
-          resolvedUrl = `https://drive.usercontent.google.com/download?id=${idMatch[0]}&export=download&confirm=t`;
+          const direct = `https://drive.usercontent.google.com/download?id=${idMatch[0]}&export=download&confirm=t`;
+          if (response.body) response.body.cancel().catch(() => {});
+          return jsonResponse({
+            resolvedUrl: direct,
+            originalUrl: finalUrl,
+            contentType: 'video/mp4',
+            format: 'native',
+            isAlbum: false,
+            items: [{ title: 'Google Drive ' + idMatch[0].slice(0, 8), url: direct, format: 'native' }],
+          }, corsHeaders);
         }
       }
 
-      if (response.body) response.body.cancel().catch(() => {});
+      let html = '';
+      if (contentType.includes('text/html') || contentType.includes('text/plain') || contentType === '') {
+        html = await response.text();
+      } else {
+        if (response.body) response.body.cancel().catch(() => {});
+      }
 
-      return new Response(JSON.stringify({
-        resolvedUrl: resolvedUrl,
+      // Extrai URLs de vídeo (Google Fotos / álbuns / encurtadores)
+      const videos = extractVideosFromHtml(html, finalUrl);
+      const metaRedirect = extractMetaOrJsRedirect(html);
+
+      // Se for redirecionamento JS/meta de encurtador
+      if (videos.length === 0 && metaRedirect) {
+        return jsonResponse({
+          resolvedUrl: metaRedirect,
+          originalUrl: finalUrl,
+          contentType: '',
+          format: detectFormat(metaRedirect, ''),
+          isAlbum: false,
+          items: [{ title: getTitleFromUrl(metaRedirect), url: metaRedirect, format: detectFormat(metaRedirect, '') }],
+        }, corsHeaders);
+      }
+
+      if (videos.length > 0) {
+        const primary = videos[0];
+        const format = detectFormat(primary.url, primary.contentType || '');
+        return jsonResponse({
+          resolvedUrl: primary.url,
+          originalUrl: finalUrl,
+          contentType: primary.contentType || '',
+          format,
+          isAlbum: videos.length > 1 || finalUrl.includes('/share/'),
+          items: videos.map((v) => ({
+            title: v.title || getTitleFromUrl(v.url),
+            url: v.url,
+            format: detectFormat(v.url, v.contentType || ''),
+            contentType: v.contentType || '',
+          })),
+        }, corsHeaders);
+      }
+
+      // Se não achou vídeo direto, verifica se é miniatura/foto do Google Fotos
+      const thumbMatch = html.match(/https:\/\/lh3\.googleusercontent\.com\/[^"'\s<>\\]+/);
+      if (thumbMatch) {
+        const cleaned = decodeEscapedUrl(thumbMatch[0]);
+        // Tenta forçar =dv (download de vídeo)
+        const baseNoParams = cleaned.split('=')[0];
+        const candidate = baseNoParams + '=dv';
+        return jsonResponse({
+          resolvedUrl: candidate,
+          originalUrl: finalUrl,
+          contentType: '',
+          format: 'native',
+          isAlbum: false,
+          warning: 'Página sem vídeo explícito; usando candidato =dv. Se for álbum só com fotos, não haverá vídeo.',
+          items: [{ title: getTitleFromUrl(candidate), url: candidate, format: 'native' }],
+        }, corsHeaders);
+      }
+
+      return jsonResponse({
+        resolvedUrl: finalUrl,
         originalUrl: finalUrl,
-      }), {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+        contentType,
+        format: detectFormat(finalUrl, contentType),
+        isAlbum: false,
+        items: [{ title: getTitleFromUrl(finalUrl), url: finalUrl, format: detectFormat(finalUrl, contentType) }],
+      }, corsHeaders);
     } catch (error) {
       return new Response(JSON.stringify({ error: error.message }), {
         status: 500,
@@ -108,3 +173,101 @@ export default {
     }
   },
 };
+
+function jsonResponse(obj, corsHeaders) {
+  return new Response(JSON.stringify(obj), {
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+function decodeEscapedUrl(u) {
+  return u
+    .replace(/\\u003d/gi, '=')
+    .replace(/\\u0026/gi, '&')
+    .replace(/\\u002F/gi, '/')
+    .replace(/\\\//g, '/')
+    .replace(/&amp;/g, '&');
+}
+
+function extractVideosFromHtml(html, finalUrl) {
+  if (!html) return [];
+  const decoded = decodeEscapedUrl(html);
+  const results = [];
+  const seen = new Set();
+
+  const pushUrl = (raw, title, contentType) => {
+    const url = decodeEscapedUrl(raw).replace(/[),.;]+$/, '');
+    if (!url.startsWith('http')) return;
+    if (url.includes('=w') && url.includes('-h') && !url.includes('=dv')) return; // ignora miniaturas
+    if (seen.has(url)) return;
+    seen.add(url);
+    results.push({ url, title: title || '', contentType: contentType || '' });
+  };
+
+  // 1. video-downloads.googleusercontent.com (prioridade máxima — vídeo real do Google Fotos)
+  const vdRegex = /https:\/\/video-downloads\.googleusercontent\.com\/[^\s"'<>\\]+/gi;
+  let m;
+  while ((m = vdRegex.exec(decoded)) !== null) {
+    pushUrl(m[0], '', 'video/mp4');
+  }
+
+  // 2. lh3.googleusercontent.com com parâmetros de vídeo (=dv, =m18, =m22, =m37, =m38)
+  const lh3VideoRegex = /https:\/\/lh3\.googleusercontent\.com\/[^\s"'<>\\]+(?:=dv|=m18|=m22|=m37|=m38)[^\s"'<>\\]*/gi;
+  while ((m = lh3VideoRegex.exec(decoded)) !== null) {
+    pushUrl(m[0], '', 'video/mp4');
+  }
+
+  // 3. Links diretos de vídeo com extensões conhecidas em qualquer lugar do HTML
+  const extRegex = /https?:\/\/[^\s"'<>\\]+\.(?:m3u8|mpd|ts|m2ts|mts|flv|mp4|m4v|mkv|webm|mov|avi|wmv|mpg|mpeg|vob|ogv|3gp)(?:\?[^\s"'<>\\]*)?/gi;
+  while ((m = extRegex.exec(decoded)) !== null) {
+    pushUrl(m[0], '', guessMime(m[0]));
+  }
+
+  // 4. Se for álbum do Google Fotos, tenta pegar títulos próximos ou numerar
+  return results.map((item, idx) => ({
+    ...item,
+    title: item.title || `Vídeo ${idx + 1} (${getTitleFromUrl(item.url)})`,
+  }));
+}
+
+function extractMetaOrJsRedirect(html) {
+  if (!html) return '';
+  const decoded = decodeEscapedUrl(html);
+  const meta = decoded.match(/url=([^"'>\s]+)/i);
+  if (meta && meta[1].startsWith('http')) return meta[1];
+  const js = decoded.match(/location\.(?:href|replace)\s*\(?\s*["']([^"']+)["']/i);
+  if (js && js[1].startsWith('http')) return js[1];
+  return '';
+}
+
+function guessMime(url) {
+  const lower = url.split('?')[0].toLowerCase();
+  if (lower.endsWith('.m3u8')) return 'application/vnd.apple.mpegurl';
+  if (lower.endsWith('.mpd')) return 'application/dash+xml';
+  if (lower.endsWith('.ts') || lower.endsWith('.m2ts') || lower.endsWith('.mts')) return 'video/mp2t';
+  if (lower.endsWith('.flv')) return 'video/x-flv';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mkv')) return 'video/x-matroska';
+  return 'video/mp4';
+}
+
+function detectFormat(url, contentType) {
+  const lower = (url || '').split('?')[0].toLowerCase();
+  const ct = (contentType || '').toLowerCase();
+  if (lower.endsWith('.m3u8') || ct.includes('mpegurl')) return 'hls';
+  if (lower.endsWith('.mpd') || ct.includes('dash+xml')) return 'dash';
+  if (lower.endsWith('.ts') || lower.endsWith('.m2ts') || lower.endsWith('.mts') || ct.includes('mp2t')) return 'mpegts';
+  if (lower.endsWith('.flv') || ct.includes('x-flv')) return 'flv';
+  return 'native';
+}
+
+function getTitleFromUrl(url) {
+  try {
+    const u = new URL(url);
+    const name = decodeURIComponent((u.pathname.split('/').pop() || '').split('?')[0]);
+    if (name && name.length < 60 && !/^[A-Za-z0-9_-]{25,}$/.test(name)) {
+      return name.replace(/\.[^.]+$/, '');
+    }
+  } catch (e) {}
+  return 'Vídeo';
+}
