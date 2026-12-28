@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Player Universal - TV & Mobile</title>
 
-  <!-- Bibliotecas reais e verificadas -->
   <script src="https://cdn.jsdelivr.net/npm/artplayer@5/dist/artplayer.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/mpegts.js@1/dist/mpegts.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js"></script>
@@ -102,10 +101,14 @@
       background: #000;
       display: block;
     }
-    #artplayer {
+    #artplayer-wrap {
       width: 100%;
       aspect-ratio: 16 / 9;
-      display: none;
+      background: #000;
+    }
+    #artplayer {
+      width: 100%;
+      height: 100%;
     }
 
     #status {
@@ -201,8 +204,8 @@
     </div>
 
     <div class="player-box">
-      <div id="artplayer"></div>
-      <video id="nativePlayer" controls playsinline webkit-playsinline></video>
+      <div id="artplayer-wrap"></div>
+      <video id="nativePlayer" controls playsinline webkit-playsinline style="display:none;"></video>
     </div>
 
     <p id="status"></p>
@@ -220,7 +223,7 @@
 
   <script>
     const WORKER_URL = 'https://resolver-links.redkazey.workers.dev';
-    const STORAGE_KEY = 'player_universal_history_v3';
+    const STORAGE_KEY = 'player_universal_history_v4';
 
     let currentPlayerMode = 'universal';
     let art = null;
@@ -239,7 +242,7 @@
     const urlInput = document.getElementById('urlInput');
     const loadBtn = document.getElementById('loadBtn');
     const statusEl = document.getElementById('status');
-    const artContainer = document.getElementById('artplayer');
+    const artWrap = document.getElementById('artplayer-wrap');
     const nativePlayer = document.getElementById('nativePlayer');
     const historySection = document.getElementById('historySection');
     const historyList = document.getElementById('historyList');
@@ -269,13 +272,37 @@
     }
 
     function destroyPlayers() {
-      if (hlsInstance) { hlsInstance.destroy(); hlsInstance = null; }
-      if (mpegtsPlayer) { mpegtsPlayer.destroy(); mpegtsPlayer = null; }
-      if (art) { art.destroy(false); art = null; }
-      if (jassubInstance) { jassubInstance.destroy(); jassubInstance = null; }
-      if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
+      if (hlsInstance) {
+        try { hlsInstance.destroy(); } catch (e) {}
+        hlsInstance = null;
+      }
+      if (mpegtsPlayer) {
+        try { mpegtsPlayer.destroy(); } catch (e) {}
+        mpegtsPlayer = null;
+      }
+      if (jassubInstance) {
+        try { jassubInstance.destroy(); } catch (e) {}
+        jassubInstance = null;
+      }
+      if (art) {
+        try { art.destroy(true); } catch (e) {}
+        art = null;
+      }
+      if (currentObjectUrl) {
+        URL.revokeObjectURL(currentObjectUrl);
+        currentObjectUrl = null;
+      }
+
+      // Recria o container do ArtPlayer do zero para nunca dar "Cannot mount multiple instances"
+      artWrap.innerHTML = '';
+
+      nativePlayer.pause();
       nativePlayer.removeAttribute('src');
+      nativePlayer.innerHTML = '';
       nativePlayer.load();
+
+      audioSelect.style.display = 'none';
+      subSelect.style.display = 'none';
     }
 
     function setPlayerMode(mode) {
@@ -285,10 +312,10 @@
       });
 
       if (mode === 'universal') {
-        artContainer.style.display = 'block';
+        artWrap.style.display = 'block';
         nativePlayer.style.display = 'none';
       } else {
-        artContainer.style.display = 'none';
+        artWrap.style.display = 'none';
         nativePlayer.style.display = 'block';
       }
     }
@@ -382,7 +409,6 @@
     }
 
     function saveItem(item) {
-      // Salva como playlist .m3u / .txt compatível com players e TV
       const content = '#EXTM3U\n#EXTINF:-1,' + item.title + '\n' + item.originalUrl + '\n';
       const blob = new Blob([content], { type: 'audio/x-mpegurl' });
       const a = document.createElement('a');
@@ -395,7 +421,6 @@
     }
 
     function populateTracks(videoEl) {
-      // Faixas de áudio (dual áudio suportado pelo WebView/Chromium)
       audioSelect.innerHTML = '<option value="">🎵 Áudio padrão</option>';
       audioSelect.style.display = 'none';
 
@@ -419,7 +444,6 @@
         };
       }
 
-      // Legendas embutidas
       subSelect.innerHTML = '<option value="">💬 Sem legendas</option>';
       subSelect.style.display = 'none';
 
@@ -475,15 +499,37 @@
       return data;
     }
 
-    function getPlayableUrl(resolvedUrl, originalUrl) {
+    function getPlayableUrl(resolvedUrl) {
       const lower = (resolvedUrl || '').toLowerCase();
-      const isGoogle = lower.indexOf('googleusercontent.com') !== -1 ||
-                       lower.indexOf('drive.google.com') !== -1 ||
-                       lower.indexOf('drive.usercontent.google.com') !== -1;
+      const isGoogle =
+        lower.indexOf('googleusercontent.com') !== -1 ||
+        lower.indexOf('drive.google.com') !== -1 ||
+        lower.indexOf('drive.usercontent.google.com') !== -1;
       if (isGoogle) {
         return WORKER_URL + '/?proxy=1&url=' + encodeURIComponent(resolvedUrl);
       }
       return resolvedUrl;
+    }
+
+    function cleanTitle(resolved, rawUrl) {
+      // Detecta URL de thumbnail do Google Fotos (ex: =w600-h315-p-k-no)
+      if (/=w\d+-h\d+|p-k-no/i.test(resolved)) {
+        return 'Miniatura do Google Fotos (não é vídeo direto)';
+      }
+      let name = '';
+      try {
+        const u = new URL(resolved);
+        name = decodeURIComponent((u.pathname.split('/').pop() || '').split('?')[0]);
+      } catch (e) {}
+      if (!name || name.length > 60 || /^[A-Za-z0-9_-]{30,}$/.test(name)) {
+        try {
+          const host = new URL(rawUrl).hostname.replace('www.', '');
+          return 'Vídeo (' + host + ')';
+        } catch (e) {
+          return 'Vídeo';
+        }
+      }
+      return name.replace(/\.[^.]+$/, '');
     }
 
     async function loadVideo(rawUrl, forcedTitle) {
@@ -499,19 +545,26 @@
       try {
         const data = await resolveLink(input);
         const resolved = data.resolvedUrl || data.originalUrl;
-        const playUrl = getPlayableUrl(resolved, input);
-        const title = forcedTitle || decodeURIComponent((resolved.split('/').pop() || 'Vídeo').split('?')[0]) || 'Vídeo';
+        const playUrl = getPlayableUrl(resolved);
+        const title = forcedTitle || cleanTitle(resolved, input);
+
+        if (/=w\d+-h\d+|p-k-no/i.test(resolved) && !/\.(mp4|m3u8|ts|mkv|webm)/i.test(resolved)) {
+          setStatus('⚠️ O link retornou uma miniatura/imagem do Google Fotos, não um vídeo. Compartilhe o vídeo diretamente.');
+        }
 
         const lower = playUrl.toLowerCase();
 
         if (currentPlayerMode === 'native') {
-          // Player nativo / WebView TV: melhor para .ts, dual áudio e aceleração de hardware
           if (lower.indexOf('.m3u8') !== -1 && window.Hls && Hls.isSupported()) {
             hlsInstance = new Hls({ enableWorker: true });
             hlsInstance.loadSource(playUrl);
             hlsInstance.attachMedia(nativePlayer);
           } else if ((lower.indexOf('.ts') !== -1 || lower.indexOf('.flv') !== -1) && window.mpegts && mpegts.isSupported()) {
-            mpegtsPlayer = mpegts.createPlayer({ type: lower.indexOf('.flv') !== -1 ? 'flv' : 'mpegts', isLive: false, url: playUrl });
+            mpegtsPlayer = mpegts.createPlayer({
+              type: lower.indexOf('.flv') !== -1 ? 'flv' : 'mpegts',
+              isLive: false,
+              url: playUrl
+            });
             mpegtsPlayer.attachMediaElement(nativePlayer);
             mpegtsPlayer.load();
           } else {
@@ -523,9 +576,13 @@
           };
           nativePlayer.play().catch(function() {});
         } else {
-          // Player Universal (ArtPlayer + mpegts.js / HLS + JASSUB)
+          // Cria um elemento NOVO dentro de #artplayer-wrap para evitar erro de múltiplas instâncias
+          const freshDiv = document.createElement('div');
+          freshDiv.id = 'artplayer';
+          artWrap.appendChild(freshDiv);
+
           art = new Artplayer({
-            container: artContainer,
+            container: freshDiv,
             url: playUrl,
             volume: 0.9,
             autoplay: true,
@@ -572,7 +629,6 @@
           });
         }
 
-        // Registra no histórico
         const entry = {
           id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
           title: title,
@@ -586,21 +642,28 @@
         saveHistory();
         renderHistory();
 
-        setStatus('✅ Reproduzindo: ' + title);
+        if (!/=w\d+-h\d+|p-k-no/i.test(resolved)) {
+          setStatus('✅ Reproduzindo: ' + title);
+        }
         if (!rawUrl) urlInput.value = '';
       } catch (err) {
         setStatus('❌ Erro: ' + err.message);
       }
     }
 
-    // Eventos de UI
     loadBtn.onclick = function() { loadVideo(urlInput.value); };
     urlInput.addEventListener('keydown', function(e) {
       if (e.key === 'Enter') loadBtn.click();
     });
 
     document.querySelectorAll('[data-player]').forEach(function(btn) {
-      btn.onclick = function() { setPlayerMode(btn.dataset.player); };
+      btn.onclick = function() {
+        const mode = btn.dataset.player;
+        setPlayerMode(mode);
+        if (history[0]) {
+          loadVideo(history[0].originalUrl, history[0].title);
+        }
+      };
     });
 
     document.getElementById('toggleHistory').onclick = function() {
@@ -627,7 +690,7 @@
       attachSubtitleUrl(currentObjectUrl, file.name);
     };
 
-    // Navegação D-Pad para Android TV
+    // Navegação D-Pad Android TV
     document.addEventListener('keydown', function(e) {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].indexOf(e.key) === -1) return;
       const focusables = Array.prototype.slice.call(
