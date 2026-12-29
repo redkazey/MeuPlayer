@@ -65,6 +65,16 @@ h1{font-size:1.35rem}
 .btn,select,input[type=text]{min-height:52px;font-size:1rem}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.switch{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:46px;cursor:pointer}
+.switch input{appearance:none;width:50px;height:28px;border-radius:99px;background:#333845;position:relative;cursor:pointer;flex:none}
+.switch input::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:transform .16s}
+.switch input:checked{background:var(--gold)}
+.switch input:checked::after{transform:translateX(22px)}
+.player-box:focus-visible{outline:4px solid var(--gold);outline-offset:3px}
+#guide{position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.82);display:grid;place-items:center;padding:16px}
+.guide-card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;width:min(640px,100%);max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:16px}
+#guide dl{display:grid;grid-template-columns:auto 1fr;gap:10px 18px;font-size:.95rem}
+#guide dt{font-weight:700;color:var(--gold)}
   </style>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -79,7 +89,7 @@ h1{font-size:1.35rem}
     </header>
     <main class="layout">
     <div class="stage">
-    <div class="player-box">
+    <div class="player-box" tabindex="0" aria-label="Player: OK abre em tela cheia">
       <button id="qualityBtn" type="button" hidden></button>
       <div id="artplayer-wrap"></div>
       <video id="nativePlayer" controls playsinline webkit-playsinline style="display:none;"></video>
@@ -100,6 +110,7 @@ h1{font-size:1.35rem}
     </div>
     <aside class="side">
     <div class="panel"><h2>Ajustes</h2>
+    <label class="switch">Guia de controles<input type="checkbox" role="switch" id="guideSwitch"></label>
     <div class="options-bar">
       <select id="prefixSelect" aria-label="Encurtador"></select>
       <button class="btn" id="addPrefixBtn">+ Encurtador</button>
@@ -135,6 +146,11 @@ h1{font-size:1.35rem}
     
   </div>
 
+  <div id="guide" role="dialog" aria-modal="true" aria-labelledby="guideTitle" hidden><div class="guide-card">
+    <h2 id="guideTitle">Como usar o controle</h2>
+    <dl><dt>Setas</dt><dd>Mover entre os botões</dd><dt>OK</dt><dd>Selecionar. No player, abre em tela cheia</dd><dt>OK em tela cheia</dt><dd>Pausar ou continuar</dd><dt>◀ ▶ em tela cheia</dt><dd>Voltar ou avançar 10 s (segure para 30 s)</dd><dt>▲ em tela cheia</dt><dd>Qualidade, se houver; senão, volume</dd><dt>▼ em tela cheia</dt><dd>Diminuir o volume</dd><dt>Teclas de mídia</dt><dd>Play, pausa, parar e saltar 30 s</dd><dt>Voltar</dt><dd>Sair da tela cheia ou fechar este guia</dd></dl>
+    <button class="btn btn-primary" id="guideClose">Entendi</button>
+  </div></div>
   <div class="toast" id="toast"></div>
   <div id="clock" aria-hidden="true"></div>
 
@@ -602,7 +618,8 @@ h1{font-size:1.35rem}
         document.querySelectorAll('button, input, select, [tabindex="0"]')
       ).filter(function(el) { return el.offsetParent !== null; });
       const cur = document.activeElement;
-      if (cur === urlInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+      // no campo de texto, a seta só sai dele quando o cursor está na ponta
+      if (cur === urlInput && ((e.key === 'ArrowLeft' && urlInput.selectionStart > 0) || (e.key === 'ArrowRight' && urlInput.selectionEnd < urlInput.value.length))) return;
       e.preventDefault();
       let best = null;
       if (focusables.indexOf(cur) === -1) best = urlInput;
@@ -618,14 +635,14 @@ h1{font-size:1.35rem}
           const dx = (r.left + r.width / 2) - (c.left + c.width / 2);
           const dy = (r.top + r.height / 2) - (c.top + c.height / 2);
           const main = (horiz ? dx : dy) * sign;
-          if (main <= 4 || (horiz && Math.abs(dy) > c.height)) return;
+          if (main <= 4 || (horiz && (r.bottom <= c.top || r.top >= c.bottom))) return;
           const value = main + Math.abs(horiz ? dy : dx) * 3;
           if (value < score) { score = value; best = el; }
         });
       }
       if (best) {
         best.focus({ preventScroll: true });
-        best.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        best.scrollIntoView({ block: 'center', inline: 'nearest', behavior: e.repeat ? 'auto' : 'smooth' });
       }
     });
 
@@ -870,6 +887,46 @@ h1{font-size:1.35rem}
       if (el) lockLandscape();
     });
 
+    // ===== Guia de controles =====
+    const guide = document.getElementById('guide');
+    const guideSwitch = document.getElementById('guideSwitch');
+    const guideClose = document.getElementById('guideClose');
+    let beforeGuide = null;
+    function openGuide() {
+      beforeGuide = document.activeElement;
+      guideSwitch.checked = true;
+      guide.hidden = false;
+      guideClose.focus();
+    }
+    function closeGuide() {
+      guide.hidden = true;
+      guideSwitch.checked = false;
+      setPref('player_guide_seen', '1');
+      if (beforeGuide && beforeGuide !== document.body) beforeGuide.focus();
+      else loadBtn.focus();
+    }
+    guideClose.onclick = closeGuide;
+    guideSwitch.onchange = function() { if (guideSwitch.checked) openGuide(); else closeGuide(); };
+    window.addEventListener('keydown', function(e) {
+      const back = e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack';
+      if (!guide.hidden) {
+        e.stopImmediatePropagation();
+        if (back) { e.preventDefault(); closeGuide(); }
+        else if (/^Arrow/.test(e.key)) { e.preventDefault(); guide.firstElementChild.scrollBy(0, e.key === 'ArrowUp' ? -80 : e.key === 'ArrowDown' ? 80 : 0); }
+        return;
+      }
+      if (e.key !== 'Enter') return;
+      if (document.activeElement === guideSwitch) { e.preventDefault(); e.stopImmediatePropagation(); guideSwitch.click(); }
+      else if (document.activeElement === playerBox && !document.fullscreenElement && playerBox.requestFullscreen) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        playerBox.requestFullscreen().catch(function() {});
+        const v = art ? art.video : nativePlayer;
+        if (v && v.currentSrc) v.play().catch(function() {});
+      }
+    }, true);
+    if (getPref('player_guide_seen', '0') !== '1') { setPref('player_guide_seen', '1'); openGuide(); }
+
     // ===== Controle remoto =====
     window.addEventListener('keydown', function(e) {
       const v = art ? art.video : nativePlayer;
@@ -891,8 +948,8 @@ h1{font-size:1.35rem}
       }
       if (full) {
         actions.Enter = actions[' '] = toggle;
-        actions.ArrowRight = function() { seek(10); };
-        actions.ArrowLeft = function() { seek(-10); };
+        actions.ArrowRight = function() { seek(e.repeat ? 30 : 10); };
+        actions.ArrowLeft = function() { seek(e.repeat ? -30 : -10); };
         actions.ArrowUp = !qualityBtn.hidden ? function() { qualityBtn.focus(); } : function() { v.volume = Math.min(1, v.volume + 0.1); };
         actions.ArrowDown = function() { v.volume = Math.max(0, v.volume - 0.1); };
       }
