@@ -75,6 +75,9 @@ h1{font-size:1.35rem}
 .guide-card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;width:min(640px,100%);max-height:100%;overflow:auto;display:flex;flex-direction:column;gap:16px}
 #guide dl{display:grid;grid-template-columns:auto 1fr;gap:10px 18px;font-size:.95rem}
 #guide dt{font-weight:700;color:var(--gold)}
+#qualityBtn.in-bar{display:none}
+.art-video-player.tv-nav .art-bottom{opacity:1!important;visibility:visible!important;pointer-events:auto!important}
+.tv-focus{outline:3px solid var(--gold)!important;outline-offset:-2px;border-radius:8px;background:rgba(245,201,74,.28)!important}
   </style>
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -148,7 +151,7 @@ h1{font-size:1.35rem}
 
   <div id="guide" role="dialog" aria-modal="true" aria-labelledby="guideTitle" hidden><div class="guide-card">
     <h2 id="guideTitle">Como usar o controle</h2>
-    <dl><dt>Setas</dt><dd>Mover entre os botões</dd><dt>OK</dt><dd>Selecionar. No player, abre em tela cheia</dd><dt>OK em tela cheia</dt><dd>Pausar ou continuar</dd><dt>◀ ▶ em tela cheia</dt><dd>Voltar ou avançar 10 s (segure para 30 s)</dd><dt>▲ em tela cheia</dt><dd>Qualidade, se houver; senão, volume</dd><dt>▼ em tela cheia</dt><dd>Diminuir o volume</dd><dt>Teclas de mídia</dt><dd>Play, pausa, parar e saltar 30 s</dd><dt>Voltar</dt><dd>Sair da tela cheia ou fechar este guia</dd></dl>
+    <dl><dt>Setas</dt><dd>Mover entre os botões</dd><dt>OK</dt><dd>Selecionar. No player, abre em tela cheia</dd><dt>OK em tela cheia</dt><dd>Pausar ou continuar</dd><dt>◀ ▶ em tela cheia</dt><dd>Voltar ou avançar 10 s (segure para 30 s)</dd><dt>▲ ou ▼ em tela cheia</dt><dd>Ir para os botões do player; ◀ ▶ escolhem e OK aciona</dd><dt>Teclas de mídia</dt><dd>Play, pausa, parar e saltar 30 s</dd><dt>Voltar</dt><dd>Sair da tela cheia ou fechar este guia</dd></dl>
     <button class="btn btn-primary" id="guideClose">Entendi</button>
   </div></div>
   <div class="toast" id="toast"></div>
@@ -652,6 +655,15 @@ h1{font-size:1.35rem}
     function qLabel() {
       qualityBtn.hidden = qList.length < 2;
       qualityBtn.textContent = 'Qualidade: ' + (qPick < 0 ? 'Auto' : qList[qPick].h + 'p');
+      qualityBtn.classList.toggle('in-bar', !!art);
+      if (!art) return;
+      if (qList.length > 1 && !art.controls.quality) {
+        art.controls.add({ name: 'quality', position: 'right', index: 1, html: '', click: function() { qualityBtn.click(); } });
+      }
+      if (art.controls.quality) {
+        art.controls.quality.style.display = qList.length > 1 ? '' : 'none';
+        art.controls.quality.textContent = qPick < 0 ? 'Auto' : qList[qPick].h + 'p';
+      }
     }
     function resetQuality() { qJob++; qList = []; qPick = -1; qLabel(); }
     function targetHeight() {
@@ -901,7 +913,7 @@ h1{font-size:1.35rem}
     function closeGuide() {
       guide.hidden = true;
       guideSwitch.checked = false;
-      setPref('player_guide_seen', '1');
+      setPref('player_guide_v2', '1');
       if (beforeGuide && beforeGuide !== document.body) beforeGuide.focus();
       else loadBtn.focus();
     }
@@ -925,7 +937,59 @@ h1{font-size:1.35rem}
         if (v && v.currentSrc) v.play().catch(function() {});
       }
     }, true);
-    if (getPref('player_guide_seen', '0') !== '1') { setPref('player_guide_seen', '1'); openGuide(); }
+    if (getPref('player_guide_v2', '0') !== '1') { setPref('player_guide_v2', '1'); openGuide(); }
+
+    // ===== Botões da barra do player pelo controle =====
+    let barIndex = -1;
+    function barItems() {
+      if (!art) return qualityBtn.hidden ? [] : [qualityBtn];
+      const root = art.template.$player;
+      const sel = art.setting.show ? '.art-setting-item' : '.art-bottom .art-control';
+      return Array.prototype.slice.call(root.querySelectorAll(sel)).filter(function(el) {
+        return el.offsetParent !== null && el.offsetWidth > 0 && !el.classList.contains('art-control-time');
+      });
+    }
+    function markBar(items) {
+      document.querySelectorAll('.tv-focus').forEach(function(el) { el.classList.remove('tv-focus'); });
+      if (art) art.template.$player.classList.toggle('tv-nav', barIndex >= 0);
+      if (barIndex < 0 || !items.length) return;
+      barIndex = (barIndex + items.length) % items.length;
+      items[barIndex].classList.add('tv-focus');
+      items[barIndex].scrollIntoView({ block: 'nearest' });
+    }
+    function closeBar() { barIndex = -1; if (art) art.setting.show = false; markBar([]); }
+    function barKeys(e) {
+      const k = e.key;
+      const back = k === 'Escape' || k === 'GoBack' || k === 'BrowserBack';
+      const arrow = /^Arrow/.test(k);
+      if (barIndex < 0) {
+        if (k !== 'ArrowUp' && k !== 'ArrowDown') return false;
+        if (!barItems().length) return false;
+        barIndex = 0;
+      } else if (art && art.setting.show) {
+        if (k === 'ArrowDown') barIndex++;
+        else if (k === 'ArrowUp') barIndex--;
+        else if (k === 'Enter' || k === ' ') { const it = barItems()[barIndex]; if (it) it.click(); barIndex = 0; }
+        else if (back || k === 'ArrowLeft') { art.setting.show = false; barIndex = 0; }
+        else if (!arrow) return false;
+      } else {
+        if (k === 'ArrowRight') barIndex++;
+        else if (k === 'ArrowLeft') barIndex--;
+        else if (arrow || back) barIndex = -1;
+        else if (k === 'Enter' || k === ' ') {
+          const it = barItems()[barIndex];
+          if (it && it.classList.contains('art-control-fullscreen')) { closeBar(); exitFull(); }
+          else if (it) { it.click(); if (art && art.setting.show) barIndex = 0; }
+        } else return false;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      // espera o painel de ajustes abrir ou fechar antes de destacar
+      markBar(barItems());
+      setTimeout(function() { markBar(barItems()); }, 60);
+      return true;
+    }
+    document.addEventListener('fullscreenchange', function() { if (!document.fullscreenElement) closeBar(); });
 
     // ===== Controle remoto =====
     window.addEventListener('keydown', function(e) {
@@ -942,16 +1006,11 @@ h1{font-size:1.35rem}
         MediaFastForward: function() { seek(30); },
         MediaRewind: function() { seek(-30); }
       };
-      if (document.activeElement === qualityBtn && full) {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); qualityBtn.click(); return; }
-        if (/^Arrow/.test(e.key)) { e.preventDefault(); e.stopPropagation(); qualityBtn.blur(); return; }
-      }
+      if (full && barKeys(e)) return;
       if (full) {
         actions.Enter = actions[' '] = toggle;
         actions.ArrowRight = function() { seek(e.repeat ? 30 : 10); };
         actions.ArrowLeft = function() { seek(e.repeat ? -30 : -10); };
-        actions.ArrowUp = !qualityBtn.hidden ? function() { qualityBtn.focus(); } : function() { v.volume = Math.min(1, v.volume + 0.1); };
-        actions.ArrowDown = function() { v.volume = Math.max(0, v.volume - 0.1); };
       }
       if (!actions[e.key]) return;
       e.preventDefault();
