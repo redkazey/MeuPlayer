@@ -46,8 +46,7 @@ Se o endereço do Worker mudar, atualize-o no `index.html`.
 |---|---|
 | OK | Pausar ou continuar |
 | ◀ ▶ | Voltar ou avançar 10 s |
-| ▲ | Selecionar qualidade (se houver) ou aumentar o volume |
-| ▼ | Diminuir o volume |
+| ▲ ou ▼ | Ir para os botões do player (◀ ▶ escolhem, OK aciona) |
 | Teclas de mídia | Play, pausa, parar e saltar 30 s |
 
 As teclas variam conforme a TV e o aplicativo.
@@ -60,4 +59,3 @@ As teclas variam conforme a TV e o aplicativo.
 - O YouTube pode pedir login (verificação contra robôs).
 - No Google Drive, o arquivo precisa estar como "Qualquer pessoa com o link".
 - Histórico e posição ficam salvos apenas no aparelho.
-- 
