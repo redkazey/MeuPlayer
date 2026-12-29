@@ -173,6 +173,13 @@
     body.has-clock { padding-top: 56px; }
     .player-box:fullscreen { border: 0; border-radius: 0; margin: 0; }
     .player-box:fullscreen #artplayer-wrap, .player-box:fullscreen video, .player-box:fullscreen iframe { width: 100%; height: 100%; aspect-ratio: auto; object-fit: contain; }
+    .btn, .btn-icon, select, input[type="text"], .history-item { transition: transform .18s ease, background-color .18s ease, outline-color .18s ease, box-shadow .18s ease; }
+    .btn:focus-visible, .btn-icon:focus-visible { transform: scale(1.04); box-shadow: 0 0 0 6px rgba(245,208,78,.25); }
+    .btn:active, .btn-icon:active { transform: scale(.97); }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+    .player-box { position: relative; }
+    #qualityBtn { position: absolute; top: 8px; left: 8px; z-index: 100; padding: 6px 10px; border: 0; border-radius: 8px; background: rgba(0,0,0,.65); color: #fff; font-weight: 600; }
+    #qualityBtn[hidden] { display: none; }
   </style>
 </head>
 <body>
@@ -187,6 +194,7 @@
       <button class="btn" id="addPrefixBtn">+ Encurtador</button>
       <button class="btn" id="autoFullBtn"></button>
       <button class="btn" id="clockBtn"></button>
+      <button class="btn" id="restartBtn">Do início</button>
     </div>
     <div class="input-row">
       <input type="text" id="urlInput" placeholder="Cole link do Drive, Google Fotos (vídeo/álbum), encurtador, URL ou código <iframe>...">
@@ -213,6 +221,7 @@
     </div>
 
     <div class="player-box">
+      <button id="qualityBtn" type="button" hidden></button>
       <div id="artplayer-wrap"></div>
       <video id="nativePlayer" controls playsinline webkit-playsinline style="display:none;"></video>
     </div>
@@ -274,6 +283,8 @@
     }
 
     function destroyPlayers() {
+      stopResume();
+      resetQuality();
       if (hlsInstance) { try { hlsInstance.destroy(); } catch (e) {} hlsInstance = null; }
       if (mpegtsPlayer) { try { mpegtsPlayer.destroy(); } catch (e) {} mpegtsPlayer = null; }
       if (dashPlayer) { try { dashPlayer.reset(); } catch (e) {} dashPlayer = null; }
@@ -579,6 +590,8 @@
       addHistory(title, originalInput || item.url, item.url);
       setStatus('⏳ Carregando: ' + title);
       const video = currentPlayerMode === 'native' ? nativePlayer : art.video;
+      trackResume(video, (originalInput || item.url) + '|' + Math.max(0, currentAlbumItems.indexOf(item)));
+      setupQuality(item, video);
       video.onplaying = function() { setStatus('✅ Reproduzindo: ' + title); };
       video.onerror = function() { exitFull(); setStatus('❌ Não foi possível reproduzir (link privado, expirado, bloqueado ou formato sem suporte).'); };
     }
@@ -678,15 +691,167 @@
       const focusables = Array.prototype.slice.call(
         document.querySelectorAll('button, input, select, [tabindex="0"]')
       ).filter(function(el) { return el.offsetParent !== null; });
-      const idx = focusables.indexOf(document.activeElement);
-      if (idx === -1) { if (focusables[0]) focusables[0].focus(); e.preventDefault(); return; }
-      if (document.activeElement === urlInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
-      let next = idx;
-      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (idx + 1) % focusables.length;
-      if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = (idx - 1 + focusables.length) % focusables.length;
-      focusables[next].focus();
+      const cur = document.activeElement;
+      if (cur === urlInput && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
       e.preventDefault();
+      let best = null;
+      if (focusables.indexOf(cur) === -1) best = urlInput;
+      else {
+        // Vai para o item mais próximo na direção da seta
+        const c = cur.getBoundingClientRect();
+        const horiz = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+        const sign = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1;
+        let score = Infinity;
+        focusables.forEach(function(el) {
+          if (el === cur) return;
+          const r = el.getBoundingClientRect();
+          const dx = (r.left + r.width / 2) - (c.left + c.width / 2);
+          const dy = (r.top + r.height / 2) - (c.top + c.height / 2);
+          const main = (horiz ? dx : dy) * sign;
+          if (main <= 4 || (horiz && Math.abs(dy) > c.height)) return;
+          const value = main + Math.abs(horiz ? dy : dx) * 3;
+          if (value < score) { score = value; best = el; }
+        });
+      }
+      if (best) {
+        best.focus({ preventScroll: true });
+        best.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
     });
+
+    // ===== Qualidade =====
+    let qList = [], qPick = -1, qJob = 0;
+    const qualityBtn = document.getElementById('qualityBtn');
+    function qLabel() {
+      qualityBtn.hidden = qList.length < 2;
+      qualityBtn.textContent = 'Qualidade: ' + (qPick < 0 ? 'Auto' : qList[qPick].h + 'p');
+    }
+    function resetQuality() { qJob++; qList = []; qPick = -1; qLabel(); }
+    function targetHeight() {
+      const c = navigator.connection;
+      if (!c || !c.downlink) return 0;
+      return c.saveData || c.downlink < 3 ? 360 : c.downlink < 8 ? 720 : 2160;
+    }
+    function switchSource(video, url) {
+      const t = video.currentTime, paused = video.paused;
+      video.onloadedmetadata = null;
+      if (resume) resume.ready = false;
+      video.addEventListener('loadedmetadata', function() {
+        video.currentTime = t;
+        if (resume) resume.ready = true;
+        if (!paused) video.play().catch(function() {});
+      }, { once: true });
+      video.src = url;
+    }
+    function probe(url) {
+      return new Promise(function(done) {
+        const p = document.createElement('video');
+        const end = function() { clearTimeout(timer); const h = p.videoHeight ? Math.min(p.videoHeight, p.videoWidth) : 0; p.onloadedmetadata = p.onerror = null; p.removeAttribute('src'); p.load(); done(h); };
+        const timer = setTimeout(end, 8000);
+        p.preload = 'metadata';
+        p.onloadedmetadata = p.onerror = end;
+        p.src = url;
+      });
+    }
+    function setQuality(i) {
+      qPick = i;
+      if (i < 0) qList.auto(); else qList[i].apply();
+      qLabel();
+    }
+    function useList(list, auto) {
+      list.sort(function(a, b) { return a.h - b.h; });
+      qList = list; qList.auto = auto; qPick = -1;
+      const want = Number(getPref('player_quality', '0'));
+      let i = -1;
+      if (want) list.forEach(function(q, n) { if (q.h <= want) i = n; });
+      if (i >= 0) setQuality(i); else { auto(); qLabel(); }
+    }
+    async function setupQuality(item, video) {
+      const job = qJob;
+      const google = item.url.match(/^(https:\/\/lh3\.googleusercontent\.com\/[^=]+)=(m18|m22|m37|dv)$/);
+      if (!google) {
+        video.addEventListener('loadedmetadata', function() {
+          if (job !== qJob) return;
+          const hls = hlsInstance, dash = dashPlayer;
+          if (hls && hls.levels.length > 1) {
+            useList(hls.levels.map(function(l, n) { return { h: l.height, apply: function() { hls.nextLevel = n; } }; }).filter(function(q) { return q.h; }),
+              function() { hls.nextLevel = -1; });
+          } else if (dash) {
+            const abr = function(on) { dash.updateSettings({ streaming: { abr: { autoSwitchBitrate: { video: on } } } }); };
+            useList(dash.getBitrateInfoListFor('video').map(function(l) { return { h: l.height, apply: function() { abr(false); dash.setQualityFor('video', l.qualityIndex, true); } }; }),
+              function() { abr(true); });
+          }
+        }, { once: true });
+        return;
+      }
+      // Google Fotos: testa quais versões existem de verdade
+      const found = [];
+      for (const tag of ['m18', 'm22', 'm37', 'dv']) {
+        const url = getPlayableUrl(google[1] + '=' + tag);
+        const h = await probe(url);
+        if (job !== qJob) return;
+        if (h && !found.some(function(q) { return q.h === h; })) found.push({ h: h, url: url });
+      }
+      found.forEach(function(q) { q.apply = function() { switchSource(video, q.url); }; });
+      useList(found, function() {
+        const max = targetHeight();
+        if (!max) return;
+        const best = found.filter(function(q) { return q.h <= max; }).pop() || found[0];
+        if (video.currentSrc !== new URL(best.url, location.href).href) switchSource(video, best.url);
+      });
+    }
+    qualityBtn.onclick = function() {
+      const i = qPick + 1 >= qList.length ? -1 : qPick + 1;
+      setQuality(i);
+      setPref('player_quality', i < 0 ? '0' : String(qList[i].h));
+      showToast(qualityBtn.textContent);
+    };
+
+    // ===== Retomar de onde parou =====
+    let resume = null;
+    function readResume() { try { return JSON.parse(localStorage.getItem('player_resume')) || {}; } catch (e) { return {}; } }
+    function fmt(t) { t = Math.floor(t); const h = Math.floor(t / 3600); return (h ? h + ':' : '') + String(Math.floor(t / 60) % 60).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0'); }
+    function savePosition() {
+      if (!resume || !resume.ready) return;
+      const v = resume.video, d = v.duration;
+      if (!isFinite(d) || v.currentTime < 10) return;
+      const all = readResume();
+      if (v.currentTime > d - 30) delete all[resume.key];
+      else all[resume.key] = { t: v.currentTime, d: d, at: Date.now() };
+      // guarda só os 50 mais recentes
+      Object.keys(all).sort(function(x, y) { return all[y].at - all[x].at; }).slice(50).forEach(function(k) { delete all[k]; });
+      try { localStorage.setItem('player_resume', JSON.stringify(all)); } catch (e) {}
+    }
+    function trackResume(video, key) {
+      const state = resume = { video: video, key: key, ready: false, last: 0 };
+      video.onloadedmetadata = function() {
+        if (resume !== state) return;
+        const saved = readResume()[key];
+        // duração diferente = o link passou a apontar para outro vídeo
+        if (saved && isFinite(video.duration) && Math.abs(saved.d - video.duration) < 2) {
+          video.currentTime = saved.t;
+          showToast('Retomando de ' + fmt(saved.t));
+        }
+        state.ready = true;
+      };
+      video.ontimeupdate = function() { if (Date.now() - state.last > 5000) { state.last = Date.now(); savePosition(); } };
+      video.onpause = savePosition;
+      video.onended = function() { const all = readResume(); delete all[key]; try { localStorage.setItem('player_resume', JSON.stringify(all)); } catch (e) {} };
+    }
+    function stopResume() {
+      if (!resume) return;
+      savePosition();
+      const v = resume.video;
+      v.onloadedmetadata = v.ontimeupdate = v.onpause = v.onended = null;
+      resume = null;
+    }
+    window.addEventListener('pagehide', savePosition);
+    document.addEventListener('visibilitychange', savePosition);
+    document.getElementById('restartBtn').onclick = function() {
+      if (!resume) { showToast('Nenhum vídeo para recomeçar'); return; }
+      resume.video.currentTime = 0;
+      resume.video.play().catch(function() {});
+    };
 
     // ===== Preferências =====
     function getPref(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }
@@ -779,11 +944,15 @@
         MediaFastForward: function() { seek(30); },
         MediaRewind: function() { seek(-30); }
       };
+      if (document.activeElement === qualityBtn && full) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); qualityBtn.click(); return; }
+        if (/^Arrow/.test(e.key)) { e.preventDefault(); e.stopPropagation(); qualityBtn.blur(); return; }
+      }
       if (full) {
         actions.Enter = actions[' '] = toggle;
         actions.ArrowRight = function() { seek(10); };
         actions.ArrowLeft = function() { seek(-10); };
-        actions.ArrowUp = function() { v.volume = Math.min(1, v.volume + 0.1); };
+        actions.ArrowUp = !qualityBtn.hidden ? function() { qualityBtn.focus(); } : function() { v.volume = Math.min(1, v.volume + 0.1); };
         actions.ArrowDown = function() { v.volume = Math.max(0, v.volume - 0.1); };
       }
       if (!actions[e.key]) return;
@@ -800,4 +969,3 @@
   </script>
 </body>
 </html>
-
