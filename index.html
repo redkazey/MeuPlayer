@@ -180,12 +180,18 @@
     .player-box { position: relative; }
     #qualityBtn { position: absolute; top: 8px; left: 8px; z-index: 100; padding: 6px 10px; border: 0; border-radius: 8px; background: rgba(0,0,0,.65); color: #fff; font-weight: 600; }
     #qualityBtn[hidden] { display: none; }
+    #artplayer-wrap { position: relative; }
+    .yt-open { position: absolute; top: 8px; right: 8px; z-index: 5; padding: 6px 10px; border-radius: 8px; background: rgba(0,0,0,.75); color: #fff; text-decoration: none; font-size: .85rem; }
   </style>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#111111">
 </head>
 <body>
   <div class="container">
     <header>
-      <h1><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></svg>Player Universal</h1>
+      <h1><img src="logo.svg" width="32" height="32" alt="">Player Universal</h1>
       <button class="btn" id="toggleHistory"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Histórico (<span id="hCount">0</span>)</button>
     </header>
 
@@ -607,7 +613,7 @@
       let url = code ? code[1].replace(/&amp;/g, '&') : String(text || '').trim();
       if (url.startsWith('//')) url = 'https:' + url;
       const yt = youtubeId(url);
-      if (yt) return 'https://www.youtube-nocookie.com/embed/' + yt + '?autoplay=1';
+      if (yt) return 'https://www.youtube.com/embed/' + yt + '?autoplay=1&playsinline=1';
       let u;
       try { u = new URL(url); } catch (e) { return ''; }
       const host = u.hostname.replace(/^www\./, '');
@@ -631,12 +637,22 @@
       const frame = document.createElement('iframe');
       frame.src = u.href;
       // sandbox sem allow-popups: bloqueia janelas novas e redirecionamento da sua página
-      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
+      // YouTube fica sem sandbox para poder abrir o login, se ele pedir
+      if (u.hostname !== 'www.youtube.com') frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
       frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
       frame.allowFullscreen = true;
       frame.referrerPolicy = 'strict-origin-when-cross-origin';
       frame.style.cssText = 'width:100%;height:100%;border:0';
       artWrap.appendChild(frame);
+      if (u.hostname === 'www.youtube.com') {
+        const link = document.createElement('a');
+        link.className = 'yt-open';
+        link.href = 'https://www.youtube.com/watch?v=' + u.pathname.split('/').pop();
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.textContent = 'Abrir no YouTube';
+        artWrap.appendChild(link);
+      }
       addHistory(forcedTitle || u.hostname, originalInput, u.href);
       setStatus('▶ Player incorporado de ' + u.hostname + '. Se ficar em branco, o site não permite incorporação.');
     }
@@ -969,3 +985,4 @@
   </script>
 </body>
 </html>
+
